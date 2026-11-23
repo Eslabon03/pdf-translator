@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Traductor y Lector de PDFs</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Traductor Autónomo de PDF a Español</h1>
+            <p>Sube tu documento PDF en cualquier idioma. Extraeré el texto, lo traduciré a Español puro y mi voz integrada te lo leerá en voz alta para que no tengas que leer.</p>
+        </header>
+
+        <section class="upload-section">
+            <input type="file" id="pdf-upload" accept="application/pdf">
+            <button id="translate-btn">Traducir Documento</button>
+            <div id="loader" class="hidden">Analizando y Traduciendo... Esto puede tomar un minuto dependiendo del tamaño, no te vayas.</div>
+        </section>
+
+        <section class="controls hidden" id="audio-controls">
+            <h3>Lectura en Voz Alta</h3>
+            <div class="voice-picker">
+                Selecciona la voz: <select id="voice-select"></select>
+            </div>
+            <br>
+            <button id="play-btn">▶ Escuchar Traducción</button>
+            <button id="pause-btn">⏸ Pausar</button>
+            <button id="resume-btn">⏯ Reanudar</button>
+            <button id="stop-btn">⏹ Detener</button>
+        </section>
+
+        <section class="results">
+            <div class="pane">
+                <h3>Texto Original Extraído</h3>
+                <textarea id="original-text" readonly placeholder="El texto en idioma original aparecerá aquí..."></textarea>
+            </div>
+            <div class="pane">
+                <h3>Traducción al Español</h3>
+                <textarea id="translated-text" readonly placeholder="La mágica traducción en español aparecerá aquí..."></textarea>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        const translateBtn = document.getElementById('translate-btn');
+        const fileInput = document.getElementById('pdf-upload');
+        const loader = document.getElementById('loader');
+        const originalText = document.getElementById('original-text');
+        const translatedText = document.getElementById('translated-text');
+        const audioControls = document.getElementById('audio-controls');
+
+        const playBtn = document.getElementById('play-btn');
+        const pauseBtn = document.getElementById('pause-btn');
+        const resumeBtn = document.getElementById('resume-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const voiceSelect = document.getElementById('voice-select');
+
+        // Configuración del motor de voz en el navegador
+        let synth = window.speechSynthesis;
+        let utterance = null;
+        let voices = [];
+
+        function populateVoiceList() {
+            voices = synth.getVoices().filter(v => v.lang.startsWith('es'));
+            voiceSelect.innerHTML = '';
+            voices.forEach((voice, i) => {
+                const option = document.createElement('option');
+                option.textContent = `${voice.name} (${voice.lang})`;
+                option.value = i;
+                voiceSelect.appendChild(option);
+            });
+        }
+        
+        populateVoiceList();
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = populateVoiceList;
+        }
+
+        // Evento de subida de PDF
+        translateBtn.addEventListener('click', async () => {
+            const file = fileInput.files[0];
+            if (!file) return alert("Por favor selecciona un archivo PDF de tu computadora primero.");
+
+            synth.cancel(); // Detener cualquier lectura previa
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            loader.classList.remove('hidden');
+            translateBtn.disabled = true;
+
+            try {
+                // Hacer petición POST a nuestro backend en Python FastAPI local
+                const response = await fetch('/api/translate', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    alert("Error HTTP: " + (error.detail || "Desconocido"));
+                    return;
+                }
+
+                const data = await response.json();
+                originalText.value = data.original;
+                translatedText.value = data.translated;
+                audioControls.classList.remove('hidden');
+
+            } catch (err) {
+                alert("Error de conexión al procesar el archivo. ¿Está encendido el servidor? Detalles: " + err);
+            } finally {
+                loader.classList.add('hidden');
+                translateBtn.disabled = false;
+            }
+        });
+
+        // Lógicas de reproducción de Audio
+        playBtn.addEventListener('click', () => {
+            if (synth.speaking) synth.cancel();
+            
+            const textToRead = translatedText.value;
+            if (!textToRead.trim()) return;
+
+            // Debido a limitaciones en algunos navegadores, cortes de textos muy largos es requerido, pero 
+            // la API nativa a veces los maneja bien. Enviamos el bloque completo.
+            utterance = new SpeechSynthesisUtterance(textToRead);
+            if(voices.length > 0) {
+                utterance.voice = voices[voiceSelect.value];
+            } else {
+                utterance.lang = 'es-ES'; // Default a español
+            }
+            utterance.rate = 1.0;
+            
+            synth.speak(utterance);
+        });
+
+        pauseBtn.addEventListener('click', () => {
+             if (synth.speaking && !synth.paused) synth.pause();
+        });
+
+        resumeBtn.addEventListener('click', () => {
+             if (synth.paused) synth.resume();
+        });
+
+        stopBtn.addEventListener('click', () => {
+             synth.cancel();
+        });
+    </script>
+</body>
+</html>
